@@ -159,4 +159,14 @@ public sealed class ServerTests : IDisposable
         Assert.Contains("<title>Lodestone</title>", await page.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
     }
+
+    [Fact]
+    public async Task ThePage_CarriesTheSharedLook()
+    {
+        var page = await Start().GetStringAsync("/");
+
+        Assert.Contains("--surface-1:#071d16", page);
+        Assert.Contains("class=\"hs-bar\"", page);
+        Assert.DoesNotContain("/*! house.css */", page);
+    }
 }

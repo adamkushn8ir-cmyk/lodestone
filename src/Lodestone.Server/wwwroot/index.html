@@ -5,61 +5,48 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lodestone</title>
 <style>
-  :root {
-    --page: #f2f5f4; --card: #ffffff; --ink: #0e1b1a; --soft: #5a6a68; --line: #d6dedc; --pull: #0b7468; --pull-soft: #d9efeb; --mark: #fff3c4;
-    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --page: #0c1413; --card: #141f1e; --ink: #e6efed; --soft: #92a3a0; --line: #263533; --pull: #4fd1c0; --pull-soft: #12302c; --mark: #3a3211; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 var(--sans); }
-  .wrap { max-width: 860px; margin: 0 auto; padding: 28px 20px 64px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 26px; }
-  .name { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -.01em; }
-  .needle { width: 12px; height: 12px; background: linear-gradient(135deg, var(--pull) 50%, var(--ink) 50%); transform: rotate(45deg); border-radius: 2px; }
-  .where { display: flex; align-items: center; gap: 10px; color: var(--soft); font-size: 14px; }
-  select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+/*! house.css */
+.wrap { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+  .where { display: flex; align-items: center; gap: 12px; }
+  select { font: 500 13px var(--font-sans); color: var(--text); background: var(--surface-0); border: 1px solid var(--line-strong); border-radius: var(--radius-pill); padding: 7px 12px; }
   #q {
-    width: 100%; font: 500 22px/1.3 var(--sans); color: var(--ink); background: var(--card);
-    border: 1.5px solid var(--line); border-radius: 14px; padding: 18px 20px; outline: none;
-    box-shadow: 0 10px 30px -22px rgba(10, 60, 55, .6);
+    width: 100%; font: 500 22px/1.3 var(--font-sans); color: var(--text); background: var(--surface-0);
+    border: 1px solid var(--line-strong); border-radius: var(--radius-lg); padding: 18px 22px; outline: none;
+    box-shadow: var(--shadow-card); transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
   }
-  #q:focus { border-color: var(--pull); }
-  #q::placeholder { color: var(--soft); font-weight: 400; }
-  .strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin: 14px 2px 22px; min-height: 26px; font-size: 14px; color: var(--soft); }
-  .strip b { color: var(--ink); font: 600 14px var(--mono); }
-  .strip .fast b { color: var(--pull); }
-  label.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
-  label.check input { accent-color: var(--pull); width: 16px; height: 16px; margin: 0; }
+  #q:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-wash); }
+  #q::placeholder { color: var(--text-muted); font-weight: 400; }
+  .strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin: 16px 4px 22px; min-height: 26px; }
+  .strip b { color: var(--text); font-weight: 500; }
+  .strip .fast b { padding: 2px 7px; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); }
+  label.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; color: var(--text-secondary); font-size: 14px; }
+  label.check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
   ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-  li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 14px 14px; display: grid; grid-template-columns: 26px 1fr 64px; gap: 12px; align-items: start; }
-  .rank { color: var(--soft); font: 13px/1.7 var(--mono); text-align: right; }
-  .title { font-weight: 650; margin-bottom: 2px; }
-  .text { color: var(--soft); font-size: 15px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  li { padding: 16px 18px 16px 14px; display: grid; grid-template-columns: 26px 1fr 64px; gap: 12px; align-items: start; }
+  .rank { color: var(--text-muted); font: 13px/1.7 var(--font-mono); text-align: right; }
+  .title { font-weight: 600; margin-bottom: 2px; }
+  .text { color: var(--text-muted); font-size: 15px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   li.open .text { -webkit-line-clamp: unset; }
-  .score { text-align: right; font: 600 13px/1.7 var(--mono); }
-  .bar { height: 4px; border-radius: 2px; background: var(--pull-soft); margin-top: 4px; overflow: hidden; }
-  .bar i { display: block; height: 100%; background: var(--pull); border-radius: 2px; }
+  .score { text-align: right; font: 500 13px/1.7 var(--font-mono); }
+  .bar { height: 4px; border-radius: var(--radius-pill); background: var(--surface-sunken); margin-top: 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-pill); }
   li.missed { border-style: dashed; }
-  .note { color: var(--soft); padding: 30px 4px; }
-  .note code { font: 13px var(--mono); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
-  .error { color: #c2410c; }
+  .note { color: var(--text-muted); padding: 30px 4px; }
+  .note code { font: 13px var(--font-mono); background: var(--surface-0); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 2px 6px; }
+  .error { color: var(--negative); }
   button.text-button { all: unset; cursor: pointer; display: contents; }
-  :focus-visible { outline: 2px solid var(--pull); outline-offset: 2px; }
   @media (max-width: 560px) { #q { font-size: 18px; padding: 14px 16px; } li { grid-template-columns: 20px 1fr 52px; gap: 8px; } }
 </style>
 </head>
 <body>
+<header class="hs-bar">
+  <div class="hs-name">Lodestone</div>
+  <div class="where"><span class="hs-kicker" id="size"></span><select id="collection" aria-label="Collection"></select></div>
+</header>
 <div class="wrap">
-  <header>
-    <div class="name"><span class="needle" aria-hidden="true"></span>Lodestone</div>
-    <div class="where"><span id="size"></span><select id="collection" aria-label="Collection"></select></div>
-  </header>
   <input id="q" type="search" placeholder="Search by meaning…" autocomplete="off" aria-label="Search by meaning" autofocus>
   <div class="strip">
-    <span id="timing" role="status"></span>
+    <span class="hs-kicker" id="timing" role="status"></span>
     <label class="check"><input id="compare" type="checkbox">Check against every one</label>
   </div>
   <ol id="hits"></ol>
@@ -107,7 +94,7 @@ async function search() {
       + (c ? ` &nbsp;·&nbsp; every one: <b>${ms(c.exactMs)} ms</b> &nbsp;·&nbsp; same results: <b>${c.sameAsExact} of ${c.of}</b>` : '');
     const top = Math.max(...body.hits.map(h => h.score), 0.0001);
     hits.innerHTML = body.hits.map((h, i) => `
-      <li><span class="rank">${i + 1}</span>
+      <li class="hs-block"><span class="rank">${i + 1}</span>
         <div><button class="text-button" aria-label="Show all of result ${i + 1}">
           ${h.metadata && h.metadata.title ? `<div class="title">${escape(h.metadata.title)}</div>` : ''}
           <div class="text">${escape(h.text || h.id)}</div></button></div>

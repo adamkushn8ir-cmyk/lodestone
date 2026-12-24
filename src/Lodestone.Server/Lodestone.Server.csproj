@@ -14,6 +14,7 @@
   <ItemGroup>
     <Content Remove="wwwroot/**" />
     <EmbeddedResource Include="wwwroot/index.html" LogicalName="Lodestone.Server.index.html" />
+    <EmbeddedResource Include="wwwroot/house.css" LogicalName="Lodestone.Server.house.css" />
   </ItemGroup>
 
 </Project>

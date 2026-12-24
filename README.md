@@ -34,7 +34,7 @@ Tick **Check against every one** on the search page and each search is also done
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/compare.webp" alt="The search page with Check against every one ticked. Found in 0.57 ms, every one 13.7 ms, same results 10 of 10"></td>
+<td width="50%"><img src="docs/images/compare.webp" alt="The search page with Check against every one ticked. Found in 0.67 ms, every one 7.50 ms, same results 10 of 10"></td>
 <td width="50%"><img src="docs/images/chart.webp" alt="A chart of accuracy against speed on 59,000 Wikipedia passages. At efSearch 10 the index finds 88% of the true nearest neighbours at 15,900 searches a second; at 80, 99% at 3,200; at 320, 99.8% at 1,100"></td>
 </tr>
 <tr>
@@ -133,7 +133,7 @@ Every change is written to a log on disk before it counts. If the program is kil
 dotnet test
 ```
 
-55 tests. Among them:
+56 tests. Among them:
 
 - the index finds at least 95% of the true nearest neighbours, measured against checking every vector
 - the fast arithmetic agrees with the obvious arithmetic at every length
@@ -153,3 +153,9 @@ dotnet test
 The Wikipedia text is licensed CC BY-SA 4.0 and is downloaded by the script, not stored here.
 
 [MIT licence](LICENSE.txt)
+
+The typefaces are Figtree, Barlow Condensed and Geist Mono, each under the SIL Open Font License: [FONTS.txt](FONTS.txt).
+
+---
+
+<sub>More of my projects, all built to the same look: [FrontierForge](https://github.com/adamkushn8ir-cmyk/frontierforge) · [Nightshift](https://github.com/adamkushn8ir-cmyk/nightshift) · [Yardstick](https://github.com/adamkushn8ir-cmyk/yardstick) · [Offline Chatbot](https://github.com/adamkushn8ir-cmyk/offline-chatbot) · [Tidemark](https://github.com/adamkushn8ir-cmyk/tidemark) · [Baseline Studio](https://github.com/adamkushn8ir-cmyk/baseline-studio)</sub>
