@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      LODESTONE_MODEL_DIR: ${{ github.workspace }}/.model
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      # The embedding model is 90 MB. It is fetched once and kept between runs.
+      - uses: actions/cache@v4
+        with:
+          path: .model
+          key: all-MiniLM-L6-v2-onnx
+      - run: dotnet build Lodestone.slnx -c Release
+      - run: dotnet test Lodestone.slnx -c Release --no-build

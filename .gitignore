@@ -1,0 +1,26 @@
+# Secrets. Nothing in this repository needs one, and none should be added.
+.env
+.env.*
+!.env.example
+
+# .NET
+bin/
+obj/
+*.user
+artifacts/
+TestResults/
+*.trx
+
+# Editors and OS
+.vs/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Data and models: fetched or built locally, never stored here.
+data/
+*.jsonl
+*.parquet
+*.f32
+*.onnx

@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/bench/">
+    <Project Path="bench/Lodestone.Bench/Lodestone.Bench.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Lodestone.Embeddings/Lodestone.Embeddings.csproj" />
+    <Project Path="src/Lodestone.Server/Lodestone.Server.csproj" />
+    <Project Path="src/Lodestone/Lodestone.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Lodestone.Tests/Lodestone.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lodestone</title>
+<style>
+  :root {
+    --page: #f2f5f4; --card: #ffffff; --ink: #0e1b1a; --soft: #5a6a68; --line: #d6dedc; --pull: #0b7468; --pull-soft: #d9efeb; --mark: #fff3c4;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --page: #0c1413; --card: #141f1e; --ink: #e6efed; --soft: #92a3a0; --line: #263533; --pull: #4fd1c0; --pull-soft: #12302c; --mark: #3a3211; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 var(--sans); }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 28px 20px 64px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 26px; }
+  .name { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -.01em; }
+  .needle { width: 12px; height: 12px; background: linear-gradient(135deg, var(--pull) 50%, var(--ink) 50%); transform: rotate(45deg); border-radius: 2px; }
+  .where { display: flex; align-items: center; gap: 10px; color: var(--soft); font-size: 14px; }
+  select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  #q {
+    width: 100%; font: 500 22px/1.3 var(--sans); color: var(--ink); background: var(--card);
+    border: 1.5px solid var(--line); border-radius: 14px; padding: 18px 20px; outline: none;
+    box-shadow: 0 10px 30px -22px rgba(10, 60, 55, .6);
+  }
+  #q:focus { border-color: var(--pull); }
+  #q::placeholder { color: var(--soft); font-weight: 400; }
+  .strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin: 14px 2px 22px; min-height: 26px; font-size: 14px; color: var(--soft); }
+  .strip b { color: var(--ink); font: 600 14px var(--mono); }
+  .strip .fast b { color: var(--pull); }
+  label.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+  label.check input { accent-color: var(--pull); width: 16px; height: 16px; margin: 0; }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 14px 14px; display: grid; grid-template-columns: 26px 1fr 64px; gap: 12px; align-items: start; }
+  .rank { color: var(--soft); font: 13px/1.7 var(--mono); text-align: right; }
+  .title { font-weight: 650; margin-bottom: 2px; }
+  .text { color: var(--soft); font-size: 15px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  li.open .text { -webkit-line-clamp: unset; }
+  .score { text-align: right; font: 600 13px/1.7 var(--mono); }
+  .bar { height: 4px; border-radius: 2px; background: var(--pull-soft); margin-top: 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--pull); border-radius: 2px; }
+  li.missed { border-style: dashed; }
+  .note { color: var(--soft); padding: 30px 4px; }
+  .note code { font: 13px var(--mono); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+  .error { color: #c2410c; }
+  button.text-button { all: unset; cursor: pointer; display: contents; }
+  :focus-visible { outline: 2px solid var(--pull); outline-offset: 2px; }
+  @media (max-width: 560px) { #q { font-size: 18px; padding: 14px 16px; } li { grid-template-columns: 20px 1fr 52px; gap: 8px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="name"><span class="needle" aria-hidden="true"></span>Lodestone</div>
+    <div class="where"><span id="size"></span><select id="collection" aria-label="Collection"></select></div>
+  </header>
+  <input id="q" type="search" placeholder="Search by meaning…" autocomplete="off" aria-label="Search by meaning" autofocus>
+  <div class="strip">
+    <span id="timing" role="status"></span>
+    <label class="check"><input id="compare" type="checkbox">Check against every one</label>
+  </div>
+  <ol id="hits"></ol>
+  <div id="note" class="note" hidden></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const q = $('q'), hits = $('hits'), note = $('note'), timing = $('timing'), picker = $('collection');
+let collections = [], latest = 0, timer = 0;
+
+const ms = value => value < 10 ? value.toFixed(2) : value < 100 ? value.toFixed(1) : Math.round(value).toLocaleString();
+const say = (html, error) => { note.hidden = !html; note.innerHTML = html || ''; note.className = 'note' + (error ? ' error' : ''); };
+const escape = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function load() {
+  collections = await (await fetch('/api/collections')).json();
+  picker.innerHTML = collections.map(c => `<option>${escape(c.name)}</option>`).join('');
+  picker.hidden = collections.length < 2;
+  if (!collections.length) { say('Nothing to search yet. Fill a collection with <code>import &lt;name&gt; &lt;file.jsonl&gt;</code>'); q.disabled = true; return; }
+  const wanted = new URLSearchParams(location.search).get('in');
+  if (wanted && collections.some(c => c.name === wanted)) picker.value = wanted;
+  showSize();
+  const asked = new URLSearchParams(location.search).get('q');
+  if (asked) { q.value = asked; search(); }
+}
+
+function showSize() {
+  const current = collections.find(c => c.name === picker.value);
+  $('size').textContent = current ? current.documents.toLocaleString() + ' passages' : '';
+}
+
+async function search() {
+  const text = q.value.trim(), mine = ++latest;
+  if (!text) { hits.innerHTML = ''; timing.innerHTML = ''; say(''); return; }
+  try {
+    const response = await fetch(`/api/collections/${encodeURIComponent(picker.value)}/search`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, k: 10, compare: $('compare').checked }),
+    });
+    const body = await response.json();
+    if (mine !== latest) return;
+    if (!response.ok) throw new Error(body.error);
+    const c = body.comparison;
+    timing.innerHTML = `<span class="fast">Found in <b>${ms(body.searchMs)} ms</b></span>`
+      + (c ? ` &nbsp;·&nbsp; every one: <b>${ms(c.exactMs)} ms</b> &nbsp;·&nbsp; same results: <b>${c.sameAsExact} of ${c.of}</b>` : '');
+    const top = Math.max(...body.hits.map(h => h.score), 0.0001);
+    hits.innerHTML = body.hits.map((h, i) => `
+      <li><span class="rank">${i + 1}</span>
+        <div><button class="text-button" aria-label="Show all of result ${i + 1}">
+          ${h.metadata && h.metadata.title ? `<div class="title">${escape(h.metadata.title)}</div>` : ''}
+          <div class="text">${escape(h.text || h.id)}</div></button></div>
+        <div class="score">${h.score.toFixed(3)}<div class="bar"><i style="width:${Math.max(4, 100 * h.score / top)}%"></i></div></div>
+      </li>`).join('');
+    say(body.hits.length ? '' : 'No matches');
+  } catch (error) {
+    if (mine === latest) { hits.innerHTML = ''; timing.innerHTML = ''; say(escape(error.message), true); }
+  }
+}
+
+hits.onclick = event => { const item = event.target.closest('li'); if (item) item.classList.toggle('open'); };
+q.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 220); };
+q.onkeydown = event => { if (event.key === 'Enter') { clearTimeout(timer); search(); } };
+picker.onchange = () => { showSize(); search(); };
+$('compare').onchange = search;
+load().catch(error => say(escape(error.message), true));
+</script>
+</body>
+</html>
