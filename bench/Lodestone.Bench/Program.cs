@@ -8,6 +8,8 @@ using Lodestone.Index;
 //
 //   dotnet run -c Release --project bench/Lodestone.Bench -- [--collection data/wikipedia | --vectors file.f32 --dimensions 384] [--count 100000] [--queries 1000] [--out results.json]
 
+if (args is ["quality", ..]) return await Lodestone.Bench.Quality.RunAsync(args[1..]);
+
 var options = new Dictionary<string, string>();
 for (var index = 0; index + 1 < args.Length; index += 2) options[args[index].TrimStart('-')] = args[index + 1];
 int Int(string name, int fallback) => options.TryGetValue(name, out var value) ? int.Parse(value, CultureInfo.InvariantCulture) : fallback;
@@ -108,6 +110,8 @@ if (options.TryGetValue("out", out var output))
         new { source, count, dimensions, queries = queries.Length, k, m, efConstruction, buildSeconds, exactMsPerQuery = exactMs, cores = Environment.ProcessorCount, results = rows },
         new JsonSerializerOptions { WriteIndented = true }));
 }
+
+return 0;
 
 static float[] Gaussian(Random random, int dimensions, float scale)
 {

@@ -16,9 +16,9 @@
   }
   #q:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-wash); }
   #q::placeholder { color: var(--text-muted); font-weight: 400; }
-  .strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin: 16px 4px 22px; min-height: 26px; }
-  .strip b { color: var(--text); font-weight: 500; }
-  .strip .fast b { padding: 2px 7px; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); }
+  .strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin: 16px 0 14px; }
+  #timing b { color: var(--text); font-weight: 500; }
+  #timing .fast b { padding: 2px 7px; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); }
   label.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; color: var(--text-secondary); font-size: 14px; }
   label.check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
   ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
@@ -31,6 +31,11 @@
   .bar { height: 4px; border-radius: var(--radius-pill); background: var(--surface-sunken); margin-top: 4px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-pill); }
   li.missed { border-style: dashed; }
+  mark { background: var(--accent-wash); color: var(--text); border-radius: 3px; padding: 0 2px; }
+  .why { display: flex; gap: 6px; margin-top: 8px; }
+  .why span { font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--text-secondary); border: 1px solid var(--line); border-radius: var(--radius-pill); padding: 4px 8px; }
+  .why span.first { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+  #timing { display: block; margin: 0 4px 18px; min-height: 16px; }
   .note { color: var(--text-muted); padding: 30px 4px; }
   .note code { font: 13px var(--font-mono); background: var(--surface-0); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 2px 6px; }
   .error { color: var(--negative); }
@@ -44,18 +49,23 @@
   <div class="where"><span class="hs-kicker" id="size"></span><select id="collection" aria-label="Collection"></select></div>
 </header>
 <div class="wrap">
-  <input id="q" type="search" placeholder="Search by meaning…" autocomplete="off" aria-label="Search by meaning" autofocus>
+  <input id="q" type="search" placeholder="Search…" autocomplete="off" aria-label="Search" autofocus>
   <div class="strip">
-    <span class="hs-kicker" id="timing" role="status"></span>
-    <label class="check"><input id="compare" type="checkbox">Check against every one</label>
+    <div class="hs-seg" id="mode" role="group" aria-label="Search by">
+      <button data-mode="both" aria-pressed="true">Both</button>
+      <button data-mode="meaning" aria-pressed="false">Meaning</button>
+      <button data-mode="words" aria-pressed="false">Words</button>
+    </div>
+    <label class="check" id="compare-label"><input id="compare" type="checkbox">Check against every one</label>
   </div>
+  <span class="hs-kicker" id="timing" role="status"></span>
   <ol id="hits"></ol>
   <div id="note" class="note" hidden></div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
 const q = $('q'), hits = $('hits'), note = $('note'), timing = $('timing'), picker = $('collection');
-let collections = [], latest = 0, timer = 0;
+let collections = [], latest = 0, timer = 0, mode = 'both';
 
 const ms = value => value < 10 ? value.toFixed(2) : value < 100 ? value.toFixed(1) : Math.round(value).toLocaleString();
 const say = (html, error) => { note.hidden = !html; note.innerHTML = html || ''; note.className = 'note' + (error ? ' error' : ''); };
@@ -69,6 +79,8 @@ async function load() {
   const wanted = new URLSearchParams(location.search).get('in');
   if (wanted && collections.some(c => c.name === wanted)) picker.value = wanted;
   showSize();
+  const by = new URLSearchParams(location.search).get('by');
+  if (['both', 'meaning', 'words'].includes(by)) setMode(by);
   const asked = new URLSearchParams(location.search).get('q');
   if (asked) { q.value = asked; search(); }
 }
@@ -78,13 +90,36 @@ function showSize() {
   $('size').textContent = current ? current.documents.toLocaleString() + ' passages' : '';
 }
 
+function setMode(wanted) {
+  mode = wanted;
+  for (const button of $('mode').children) button.setAttribute('aria-pressed', button.dataset.mode === mode);
+  // Words are matched against every passage already, so there is nothing to check.
+  $('compare-label').hidden = mode === 'words';
+}
+
+// The passage with the question's words marked. Spans are [start, length] pairs, in order.
+function marked(text, spans) {
+  if (!spans || !spans.length) return escape(text);
+  let html = '', at = 0;
+  for (const [start, length] of spans) {
+    html += escape(text.slice(at, start)) + '<mark>' + escape(text.slice(start, start + length)) + '</mark>';
+    at = start + length;
+  }
+  return html + escape(text.slice(at));
+}
+
+const shown = score => mode === 'words' ? score.toFixed(1) : score.toFixed(3);
+const why = h => mode !== 'both' ? '' : `<div class="why">`
+  + (h.meaningRank ? `<span class="${h.meaningRank === 1 ? 'first' : ''}">Meaning ${h.meaningRank}</span>` : '')
+  + (h.wordsRank ? `<span class="${h.wordsRank === 1 ? 'first' : ''}">Words ${h.wordsRank}</span>` : '') + `</div>`;
+
 async function search() {
   const text = q.value.trim(), mine = ++latest;
   if (!text) { hits.innerHTML = ''; timing.innerHTML = ''; say(''); return; }
   try {
     const response = await fetch(`/api/collections/${encodeURIComponent(picker.value)}/search`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, k: 10, compare: $('compare').checked }),
+      body: JSON.stringify({ text, k: 10, mode, compare: mode !== 'words' && $('compare').checked }),
     });
     const body = await response.json();
     if (mine !== latest) return;
@@ -97,8 +132,8 @@ async function search() {
       <li class="hs-block"><span class="rank">${i + 1}</span>
         <div><button class="text-button" aria-label="Show all of result ${i + 1}">
           ${h.metadata && h.metadata.title ? `<div class="title">${escape(h.metadata.title)}</div>` : ''}
-          <div class="text">${escape(h.text || h.id)}</div></button></div>
-        <div class="score">${h.score.toFixed(3)}<div class="bar"><i style="width:${Math.max(4, 100 * h.score / top)}%"></i></div></div>
+          <div class="text">${marked(h.text || h.id, h.matched)}</div></button>${why(h)}</div>
+        <div class="score">${shown(h.score)}<div class="bar"><i style="width:${Math.max(4, 100 * h.score / top)}%"></i></div></div>
       </li>`).join('');
     say(body.hits.length ? '' : 'No matches');
   } catch (error) {
@@ -111,6 +146,7 @@ q.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 220); };
 q.onkeydown = event => { if (event.key === 'Enter') { clearTimeout(timer); search(); } };
 picker.onchange = () => { showSize(); search(); };
 $('compare').onchange = search;
+$('mode').onclick = event => { const button = event.target.closest('button'); if (button) { setMode(button.dataset.mode); search(); } };
 load().catch(error => say(escape(error.message), true));
 </script>
 </body>

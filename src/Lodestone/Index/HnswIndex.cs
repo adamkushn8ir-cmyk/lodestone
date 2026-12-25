@@ -233,6 +233,22 @@ public sealed class HnswIndex
 
     public float Score(float distance) => VectorMath.Score(Metric, distance);
 
+    /// <summary>How far the query is from each of the nodes named, in the order they are named.</summary>
+    public void Distances(ReadOnlySpan<float> query, ReadOnlySpan<int> nodes, Span<float> distances)
+    {
+        if (query.Length != Dimensions) throw new ArgumentException($"Expected {Dimensions} numbers, got {query.Length}.", nameof(query));
+        var scratch = RentScratch();
+        try
+        {
+            var prepared = Prepare(query, scratch);
+            for (var index = 0; index < nodes.Length; index++) distances[index] = Distance(prepared, nodes[index]);
+        }
+        finally
+        {
+            _scratch.Add(scratch);
+        }
+    }
+
     private ReadOnlySpan<float> Prepare(ReadOnlySpan<float> query, Scratch scratch)
     {
         if (Metric != Metric.Cosine) return query;

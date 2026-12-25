@@ -141,22 +141,30 @@ api.MapPost("/collections/{name}/search", async (string name, SearchInput input,
     if (database.Find(name) is not { } collection) return NoCollection(name);
     if (input.Vector is null && string.IsNullOrWhiteSpace(input.Text)) throw new ArgumentException("Send text or a vector to search for.");
 
+    var mode = SearchMode.Meaning;
+    if (input.Mode is { } asked && !Enum.TryParse(asked, ignoreCase: true, out mode)) throw new ArgumentException("mode must be meaning, words or both.");
+    if (mode != SearchMode.Meaning && string.IsNullOrWhiteSpace(input.Text)) throw new ArgumentException("Searching by words needs the question as text.");
+
+    // A search by words alone never needs the embedding model.
     var clock = Stopwatch.StartNew();
     var vector = input.Vector;
-    if (vector is null)
+    var embedded = false;
+    if (vector is null && mode != SearchMode.Words)
     {
         RequireEmbedderSize(collection);
         vector = (await embedder.EmbedAsync([input.Text!], cancellation))[0];
+        embedded = true;
     }
-    var embedMs = input.Vector is null ? clock.Elapsed.TotalMilliseconds : 0;
+    var embedMs = embedded ? clock.Elapsed.TotalMilliseconds : 0;
 
-    var request = new SearchRequest { Vector = vector, K = input.K ?? 10, EfSearch = input.EfSearch, Filter = input.Filter, Exact = input.Exact ?? false };
+    var request = new SearchRequest { Vector = vector ?? [], Text = input.Text, Mode = mode, MeaningWeight = input.MeaningWeight, K = input.K ?? 10, EfSearch = input.EfSearch, Filter = input.Filter, Exact = input.Exact ?? false };
     clock.Restart();
     var hits = collection.Search(request);
     var searchMs = clock.Elapsed.TotalMilliseconds;
 
+    // Words are always matched against every document, so only a search that goes by meaning has anything to check.
     ComparisonOutput? comparison = null;
-    if (input.Compare == true && !request.Exact)
+    if (input.Compare == true && !request.Exact && mode != SearchMode.Words)
     {
         clock.Restart();
         var exact = collection.Search(request with { Exact = true });
@@ -165,7 +173,9 @@ api.MapPost("/collections/{name}/search", async (string name, SearchInput input,
         comparison = new ComparisonOutput(exactMs, hits.Count(hit => truth.Contains(hit.Id)), exact.Count);
     }
 
-    return Results.Ok(new SearchOutput([.. hits.Select(hit => new HitOutput(hit.Id, hit.Score, hit.Text, hit.Metadata))], embedMs, searchMs, collection.Count, comparison));
+    return Results.Ok(new SearchOutput(
+        [.. hits.Select(hit => new HitOutput(hit.Id, hit.Score, hit.Text, hit.Metadata, hit.MeaningRank, hit.WordsRank, hit.Matched?.Select(span => new[] { span.Start, span.Length }).ToArray()))],
+        embedMs, searchMs, collection.Count, comparison, mode.ToString().ToLowerInvariant()));
 });
 
 app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<Database>().Dispose());

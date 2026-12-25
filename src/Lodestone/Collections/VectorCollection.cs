@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Lodestone.Index;
 using Lodestone.Storage;
+using Lodestone.Text;
 
 namespace Lodestone.Collections;
 
@@ -38,6 +39,7 @@ public sealed class VectorCollection : IDisposable
     private readonly List<Stored?> _documents = [];
     private readonly WriteAheadLog _log;
     private HnswIndex _index;
+    private KeywordIndex _words = new();
     private long _sequence;
     private bool _disposed;
 
@@ -181,10 +183,29 @@ public sealed class VectorCollection : IDisposable
         }
     }
 
+    /// <summary>
+    /// In a search by both, how far down each ranking to look. Deeper than the answer needs, because a
+    /// document that is middling on one count and strong on the other should still be found.
+    /// </summary>
+    private const int FusionDepth = 100;
+
+    /// <summary>
+    /// In a search by both, how much meaning counts against words unless the search says otherwise.
+    /// Chosen on the practice questions of three public benchmarks, never on the questions it is
+    /// measured with; the README has the numbers.
+    /// </summary>
+    public const float UsualMeaningWeight = 0.7f;
+
+    /// <summary>The usual constant for merging by place, used when the vectors' scores are not on a fixed scale.</summary>
+    private const int PlaceSmoothing = 60;
+
     public List<SearchHit> Search(SearchRequest request)
     {
-        if (request.Vector.Length != Options.Dimensions)
+        var byMeaning = request.Mode is SearchMode.Meaning or SearchMode.Both;
+        var byWords = request.Mode is SearchMode.Words or SearchMode.Both;
+        if (byMeaning && request.Vector.Length != Options.Dimensions)
             throw new ArgumentException($"This collection holds vectors of {Options.Dimensions} numbers; the query has {request.Vector.Length}.");
+        if (byWords && string.IsNullOrWhiteSpace(request.Text)) throw new ArgumentException("A search by words needs the question as text.");
         if (request.K is < 1 or > 10_000) throw new ArgumentOutOfRangeException(nameof(request), "k must be between 1 and 10,000.");
 
         _lock.EnterReadLock();
@@ -192,22 +213,24 @@ public sealed class VectorCollection : IDisposable
         {
             ThrowIfDisposed();
             Func<int, bool>? filter = request.Filter is { Count: > 0 } wanted ? node => Matches(_documents[node]!, wanted) : null;
-            var ef = Math.Max(request.EfSearch ?? Options.DefaultEfSearch, request.K);
+            var depth = request.Mode == SearchMode.Both ? Math.Max(FusionDepth, request.K) : request.K;
 
-            var found = request.Exact
-                ? _index.SearchExact(request.Vector, request.K, filter)
-                : _index.Search(request.Vector, request.K, ef, filter);
+            var question = byWords ? _words.Ask(request.Text!) : null;
+            var nearest = byMeaning ? Nearest(request, depth, filter) : [];
+            var matching = question is null ? [] : _words.Search(question, depth, filter);
 
-            // A filter that few documents pass can leave the graph walk short. Comparing with every
-            // document is then both cheap and certain.
-            if (!request.Exact && filter is not null && found.Count < Math.Min(request.K, _nodes.Count))
-                found = _index.SearchExact(request.Vector, request.K, filter);
-
-            var hits = new List<SearchHit>(found.Count);
-            foreach (var neighbour in found)
+            var hits = new List<SearchHit>(request.K);
+            if (request.Mode == SearchMode.Meaning)
             {
-                var stored = _documents[neighbour.Node]!;
-                hits.Add(new SearchHit(stored.Id, _index.Score(neighbour.Distance), stored.Text, stored.Metadata));
+                for (var rank = 0; rank < nearest.Count; rank++) hits.Add(Hit(nearest[rank].Node, _index.Score(nearest[rank].Distance), rank + 1, null, null));
+            }
+            else if (request.Mode == SearchMode.Words)
+            {
+                for (var rank = 0; rank < matching.Count; rank++) hits.Add(Hit(matching[rank].Node, matching[rank].Score, null, rank + 1, request.Text));
+            }
+            else
+            {
+                foreach (var blended in Blend(request, nearest, matching, question!)) hits.Add(Hit(blended.Node, blended.Score, blended.MeaningRank, blended.WordsRank, request.Text));
             }
             return hits;
         }
@@ -217,13 +240,107 @@ public sealed class VectorCollection : IDisposable
         }
     }
 
+    private List<Neighbor> Nearest(SearchRequest request, int k, Func<int, bool>? filter)
+    {
+        var ef = Math.Max(request.EfSearch ?? Options.DefaultEfSearch, k);
+        var found = request.Exact
+            ? _index.SearchExact(request.Vector, k, filter)
+            : _index.Search(request.Vector, k, ef, filter);
+
+        // A filter that few documents pass can leave the graph walk short. Comparing with every
+        // document is then both cheap and certain.
+        if (!request.Exact && filter is not null && found.Count < Math.Min(k, _nodes.Count))
+            found = _index.SearchExact(request.Vector, k, filter);
+        return found;
+    }
+
+    /// <summary>
+    /// Puts the two rankings together. Every document from either list is given both scores, whether
+    /// or not it made the other list, and the two are blended:
+    ///
+    ///   how alike the vectors are (the cosine), and
+    ///   how much of the question's wording the document has (its BM25 score as a share of the most
+    ///   any document could score for this question).
+    ///
+    /// Both are on a fixed scale, so a weak word match stays weak even when it is the best there is.
+    /// That matters: merging by place alone treats "best of a bad lot" as a first place.
+    /// </summary>
+    private List<Blended> Blend(SearchRequest request, List<Neighbor> nearest, List<WordMatch> matching, KeywordIndex.Question question)
+    {
+        if (request.MeaningWeight is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(request), "meaningWeight must be between 0 and 1.");
+        var weight = request.MeaningWeight ?? UsualMeaningWeight;
+
+        var byNode = new Dictionary<int, Blended>(nearest.Count + matching.Count);
+        for (var rank = 0; rank < nearest.Count; rank++)
+            byNode[nearest[rank].Node] = new Blended(nearest[rank].Node, 0, _index.Score(nearest[rank].Distance), null, rank + 1, null);
+
+        var unplaced = new List<int>();
+        for (var rank = 0; rank < matching.Count; rank++)
+        {
+            var node = matching[rank].Node;
+            if (byNode.TryGetValue(node, out var already)) byNode[node] = already with { Words = matching[rank].Score, WordsRank = rank + 1 };
+            else
+            {
+                byNode[node] = new Blended(node, 0, null, matching[rank].Score, null, rank + 1);
+                unplaced.Add(node);
+            }
+        }
+
+        var blended = new List<Blended>(byNode.Count);
+        if (Options.Metric != Metric.Cosine)
+        {
+            // A dot product or a distance has no fixed scale to blend on, so these go by place instead.
+            foreach (var entry in byNode.Values)
+            {
+                var score = (entry.MeaningRank is { } m ? weight / (PlaceSmoothing + m) : 0) + (entry.WordsRank is { } w ? (1 - weight) / (PlaceSmoothing + w) : 0);
+                blended.Add(entry with { Score = score * (PlaceSmoothing + 1) });
+            }
+        }
+        else
+        {
+            // Documents found only by their words still need to know how close they are in meaning.
+            var distances = new float[unplaced.Count];
+            _index.Distances(request.Vector, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(unplaced), distances);
+            for (var index = 0; index < unplaced.Count; index++)
+                byNode[unplaced[index]] = byNode[unplaced[index]] with { Meaning = _index.Score(distances[index]) };
+
+            foreach (var entry in byNode.Values)
+            {
+                // And documents found only by meaning may still use some of the words.
+                var words = entry.Words ?? _words.Score(question, entry.Node);
+                var share = question.Most > 0 ? words / question.Most : 0;
+                blended.Add(entry with { Score = weight * entry.Meaning!.Value + (1 - weight) * share });
+            }
+        }
+
+        // Equal scores go to the better placing by meaning, then to the earlier document, so the order never wavers.
+        blended.Sort((a, b) =>
+        {
+            var order = b.Score.CompareTo(a.Score);
+            if (order != 0) return order;
+            order = (a.MeaningRank ?? int.MaxValue).CompareTo(b.MeaningRank ?? int.MaxValue);
+            return order != 0 ? order : a.Node.CompareTo(b.Node);
+        });
+        if (blended.Count > request.K) blended.RemoveRange(request.K, blended.Count - request.K);
+        return blended;
+    }
+
+    private SearchHit Hit(int node, float score, int? meaningRank, int? wordsRank, string? question)
+    {
+        var stored = _documents[node]!;
+        var matched = question is null ? null : Words.Find(stored.Text, question);
+        return new SearchHit(stored.Id, score, stored.Text, stored.Metadata, meaningRank, wordsRank, matched);
+    }
+
+    private readonly record struct Blended(int Node, float Score, float? Meaning, float? Words, int? MeaningRank, int? WordsRank);
+
     public CollectionStats Stats()
     {
         _lock.EnterReadLock();
         try
         {
             var snapshot = new FileInfo(Path.Combine(_directory, SnapshotFile));
-            return new CollectionStats(Name, _nodes.Count, Options.Dimensions, Options.Metric, _index.RemovedCount, _log.Length, snapshot.Exists ? snapshot.Length : 0);
+            return new CollectionStats(Name, _nodes.Count, Options.Dimensions, Options.Metric, _index.RemovedCount, _log.Length, snapshot.Exists ? snapshot.Length : 0, _words.WordCount);
         }
         finally
         {
@@ -296,7 +413,11 @@ public sealed class VectorCollection : IDisposable
             {
                 var stored = reader.ReadBoolean() ? ReadStored(reader) : null;
                 _documents.Add(stored);
-                if (stored is not null) _nodes[stored.Id] = node;
+                if (stored is null) continue;
+                _nodes[stored.Id] = node;
+                // The word lists are not saved. Rebuilding them from the text is quick, and it means a
+                // change to how words are cut never needs old files converting.
+                _words.Add(node, stored.Text);
             }
         }
         Span<byte> trailer = stackalloc byte[4];
@@ -309,15 +430,19 @@ public sealed class VectorCollection : IDisposable
     private void Rebuild()
     {
         var fresh = new HnswIndex(Options.Dimensions, Options.Metric, Options.Index);
+        var freshWords = new KeywordIndex();
         var documents = new List<Stored?>(_nodes.Count);
         _nodes.Clear();
         for (var node = 0; node < _documents.Count; node++)
         {
             if (_documents[node] is not { } stored) continue;
-            _nodes[stored.Id] = fresh.Add(_index.VectorOf(node));
+            var moved = fresh.Add(_index.VectorOf(node));
+            _nodes[stored.Id] = moved;
+            freshWords.Add(moved, stored.Text);
             documents.Add(stored);
         }
         _index = fresh;
+        _words = freshWords;
         _documents.Clear();
         _documents.AddRange(documents);
     }
@@ -354,12 +479,14 @@ public sealed class VectorCollection : IDisposable
         _nodes[document.Id] = node;
         while (_documents.Count <= node) _documents.Add(null);
         _documents[node] = new Stored(document.Id, document.Text, document.Metadata);
+        _words.Add(node, document.Text);
     }
 
     private void Forget(string id)
     {
         if (!_nodes.Remove(id, out var node)) return;
         _index.Remove(node);
+        _words.Remove(node, _documents[node]?.Text);
         _documents[node] = null;
     }
 

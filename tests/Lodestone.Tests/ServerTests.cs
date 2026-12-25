@@ -169,4 +169,62 @@ public sealed class ServerTests : IDisposable
         Assert.Contains("class=\"hs-bar\"", page);
         Assert.DoesNotContain("/*! house.css */", page);
     }
+
+    [Fact]
+    public async Task ASearchByWords_FindsAnExactCode_WithoutUsingTheModel()
+    {
+        var client = Start();
+        await client.PutAsJsonAsync("/api/collections/notes", new { });
+        await client.PostAsJsonAsync("/api/collections/notes/documents", Docs(
+            ("invoice", "Invoice INV-2041 covers court hire in March.", "money"),
+            ("lesson", "Junior lessons are on Saturday mornings.", "coaching")));
+        var callsBefore = _embedder.Calls;
+
+        var body = await Json(await client.PostAsJsonAsync("/api/collections/notes/search", new { text = "inv-2041", mode = "words" }));
+
+        var hit = body.GetProperty("hits").EnumerateArray().Single();
+        Assert.Equal("invoice", hit.GetProperty("id").GetString());
+        Assert.Equal(1, hit.GetProperty("wordsRank").GetInt32());
+        Assert.Equal([8, 3], hit.GetProperty("matched")[0].EnumerateArray().Select(number => number.GetInt32()));
+        Assert.Equal("words", body.GetProperty("mode").GetString());
+        Assert.Equal(0, body.GetProperty("embedMs").GetDouble());
+        Assert.Equal(callsBefore, _embedder.Calls);
+    }
+
+    [Fact]
+    public async Task ASearchByBoth_SaysWhereEachResultCameInEachRanking()
+    {
+        var client = Start();
+        await client.PutAsJsonAsync("/api/collections/notes", new { });
+        await client.PostAsJsonAsync("/api/collections/notes/documents", Docs(
+            ("serve", "how to hit a tennis serve", "tennis"),
+            ("bread", "how to bake sourdough bread", "food")));
+
+        var body = await Json(await client.PostAsJsonAsync("/api/collections/notes/search", new { text = "tennis serve", mode = "both", compare = true }));
+        var allMeaning = await Json(await client.PostAsJsonAsync("/api/collections/notes/search", new { text = "tennis serve", mode = "both", meaningWeight = 1 }));
+        var byMeaning = await Json(await client.PostAsJsonAsync("/api/collections/notes/search", new { text = "tennis serve" }));
+        var tooMuch = await client.PostAsJsonAsync("/api/collections/notes/search", new { text = "tennis serve", mode = "both", meaningWeight = 3 });
+
+        var top = body.GetProperty("hits")[0];
+        Assert.Equal(("serve", 1, 1), (top.GetProperty("id").GetString(), top.GetProperty("meaningRank").GetInt32(), top.GetProperty("wordsRank").GetInt32()));
+        Assert.InRange(top.GetProperty("score").GetSingle(), 0.5f, 1f);
+        Assert.Equal(2, body.GetProperty("comparison").GetProperty("sameAsExact").GetInt32());
+        // With all the weight on meaning, the blend is the plain search by meaning.
+        Assert.Equal(byMeaning.GetProperty("hits")[0].GetProperty("score").GetSingle(), allMeaning.GetProperty("hits")[0].GetProperty("score").GetSingle(), 4);
+        Assert.Equal(HttpStatusCode.BadRequest, tooMuch.StatusCode);
+    }
+
+    [Fact]
+    public async Task AModeThatDoesNotExist_OrWordsWithNoText_IsRefusedWithTheReason()
+    {
+        var client = Start();
+        await client.PutAsJsonAsync("/api/collections/notes", new { });
+
+        var unknown = await client.PostAsJsonAsync("/api/collections/notes/search", new { text = "tennis", mode = "vibes" });
+        var noText = await client.PostAsJsonAsync("/api/collections/notes/search", new { vector = new float[384], mode = "both" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Contains("meaning, words or both", (await Json(unknown)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, noText.StatusCode);
+    }
 }

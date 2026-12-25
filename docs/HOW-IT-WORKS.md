@@ -58,6 +58,41 @@ A search can be limited to documents with certain labels. Vectors that fail the 
 
 If very few documents match, the walk can come back short. Then the matching ones are simply compared one by one, which is quick precisely because there are few.
 
+## Words as well as meaning
+
+[`KeywordIndex.cs`](../src/Lodestone/Text/KeywordIndex.cs) · [`Words.cs`](../src/Lodestone/Text/Words.cs)
+
+Meaning has a blind spot: anything that only means something if you already know it. An invoice number, a product code, a surname. The embedding model turns "INV-2041" into much the same numbers as any other code, so the nearest passages are other things that look like codes.
+
+For that there is a second, much older kind of index. Every passage is cut into words. For each word there is a list of the passages that use it, and how many times. A search looks up the question's words and adds up a score for every passage on those lists.
+
+The score is BM25, which is three sensible ideas in one formula:
+
+- **A rare word counts for more.** "Iceberg" is in a handful of passages and says a lot. "Ship" is in hundreds and says little.
+- **Repeats count, but less each time.** A passage that says "iceberg" five times is more about icebergs than one that says it once, though not five times more.
+- **A long passage is marked down.** It has more chances to mention any word by accident.
+
+Cutting text into words does three small things: lower case, drop the commonest English words, and fold plurals onto their singular so that "icebergs" is found by "iceberg".
+
+The word lists are not saved to disk. They are rebuilt from the text when a collection is opened, which takes a moment and means a change to how words are cut never needs old files converting.
+
+### Putting the two together
+
+[`VectorCollection.Blend`](../src/Lodestone/Collections/VectorCollection.cs)
+
+A search by both takes the best hundred by meaning and the best hundred by words. Every passage on either list is then given both scores, even if it only made one list: a passage found by its words is compared with the question's vector, and a passage found by meaning has its words looked up.
+
+The two scores are put on scales that mean something on their own:
+
+- **Meaning** is the cosine: 1 for the same direction, 0 for unrelated.
+- **Words** is the BM25 score as a share of the most any passage could score for this question. A passage with every word of the question, several times over, gets close to 1. A passage with one common word out of five gets close to 0.
+
+The answer is 0.7 of the first plus 0.3 of the second.
+
+The fixed scales are the point. A simpler method merges the two lists by place: first is first, whatever the score. But "first by words" can be a passage that shares one ordinary word with the question, the best of a bad lot, and merging by place gives it as much say as the passage that is plainly first by meaning. With fixed scales a weak word match stays weak.
+
+The README has the measurements, and how the 0.7 was chosen without looking at the questions it was measured with.
+
 ## Not losing data
 
 [`VectorCollection.cs`](../src/Lodestone/Collections/VectorCollection.cs) · [`WriteAheadLog.cs`](../src/Lodestone/Storage/WriteAheadLog.cs)
@@ -87,5 +122,5 @@ Any number of searches run at once. Writes take turns, and each holds the index 
 ## What it does not do
 
 - **It runs on one machine.** There is no sharding or replication.
-- **Everything is held in memory.** A million vectors of 384 numbers need about 1.7 GB.
+- **Everything is held in memory.** A million vectors of 384 numbers need about 1.7 GB, and the word lists for a million passages roughly 0.7 GB more.
 - **A plain dot product is supported but is not what the graph is best at.** Use cosine for text.
